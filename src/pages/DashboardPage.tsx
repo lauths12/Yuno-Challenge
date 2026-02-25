@@ -1,7 +1,8 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { subDays, isWithinInterval, parseISO } from 'date-fns';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { subDays, isWithinInterval, parseISO, format, differenceInDays } from 'date-fns';
 import type { ReconciliationSummary, DailyTrendPoint, DiscrepancyReason, Country } from '@/types';
-import { useTransactions, useReconciliationSummary, useAnomalyAlerts } from '@/data/hooks';
+import { useTransactions, useAnomalyAlerts } from '@/data/hooks';
+import { calculateReconciliationSummary } from '@/lib/reconciliation';
 import { exportSummaryToCSV } from '@/lib/export';
 import { KPICards } from '@/components/dashboard/KPICards';
 import { DiscrepancyCauseChart } from '@/components/dashboard/DiscrepancyCauseChart';
@@ -34,6 +35,32 @@ function generateLiveTransaction(summary: ReconciliationSummary): Reconciliation
     newByCountry[randomCountry] = Math.round((newByCountry[randomCountry] + discrepancyAmount) * 100) / 100;
   }
 
+  // Append or update today's data point in dailyTrend
+  const todayKey = format(new Date(), 'yyyy-MM-dd');
+  const updatedTrend = [...summary.dailyTrend];
+  const todayIndex = updatedTrend.findIndex((p) => p.date === todayKey);
+
+  const trendDelta: DailyTrendPoint = {
+    date: todayKey,
+    matchCount: isDiscrepancy ? 0 : 1,
+    discrepancyCount: isDiscrepancy ? 1 : 0,
+    discrepancyAmount: Math.round(discrepancyAmount * 100) / 100,
+    totalAmount: Math.round(amount * 100) / 100,
+  };
+
+  if (todayIndex >= 0) {
+    const existing = updatedTrend[todayIndex];
+    updatedTrend[todayIndex] = {
+      date: todayKey,
+      matchCount: existing.matchCount + trendDelta.matchCount,
+      discrepancyCount: existing.discrepancyCount + trendDelta.discrepancyCount,
+      discrepancyAmount: Math.round((existing.discrepancyAmount + trendDelta.discrepancyAmount) * 100) / 100,
+      totalAmount: Math.round((existing.totalAmount + trendDelta.totalAmount) * 100) / 100,
+    };
+  } else {
+    updatedTrend.push(trendDelta);
+  }
+
   return {
     ...summary,
     totalTransactions: summary.totalTransactions + 1,
@@ -45,7 +72,7 @@ function generateLiveTransaction(summary: ReconciliationSummary): Reconciliation
       (summary.totalTransactions + 1),
     discrepancyByReason: newByReason,
     discrepancyByCountry: newByCountry,
-    dailyTrend: summary.dailyTrend,
+    dailyTrend: updatedTrend,
   };
 }
 
@@ -62,24 +89,54 @@ export function DashboardPage() {
 
   // Use real generated data
   const { transactions, isLoading } = useTransactions();
-  const baseSummary = useReconciliationSummary(transactions);
+
+  // Anomaly alerts always use ALL transactions (pattern detection, not time-filtered)
   const alerts = useAnomalyAlerts(transactions);
+
+  // Filter transactions by selected date range
+  const dateFilteredTransactions = useMemo(
+    () =>
+      transactions.filter((tx) => {
+        try {
+          const txDate = parseISO(tx.authorizedAt);
+          return isWithinInterval(txDate, { start: dateRange.from, end: dateRange.to });
+        } catch {
+          return false;
+        }
+      }),
+    [transactions, dateRange]
+  );
+
+  // Compute summary from date-filtered transactions
+  const baseSummary = useMemo(
+    () => calculateReconciliationSummary(dateFilteredTransactions),
+    [dateFilteredTransactions]
+  );
+
+  // Compute previous period summary for KPI trend badges
+  const previousSummary = useMemo(() => {
+    const rangeDays = differenceInDays(dateRange.to, dateRange.from);
+    const prevFrom = subDays(dateRange.from, rangeDays);
+    const prevTo = dateRange.from;
+
+    const prevTransactions = transactions.filter((tx) => {
+      try {
+        const txDate = parseISO(tx.authorizedAt);
+        return isWithinInterval(txDate, { start: prevFrom, end: prevTo });
+      } catch {
+        return false;
+      }
+    });
+
+    if (prevTransactions.length === 0) return null;
+    return calculateReconciliationSummary(prevTransactions);
+  }, [transactions, dateRange]);
 
   const [liveSummary, setLiveSummary] = useState<ReconciliationSummary | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // The displayed summary: either live (if live mode on) or real computed
+  // The displayed summary: either live (if live mode on) or date-filtered computed
   const summary = liveSummary ?? baseSummary;
-
-  // Filter trend data based on date range
-  const filteredTrend: DailyTrendPoint[] = summary.dailyTrend.filter((point) => {
-    try {
-      const date = parseISO(point.date);
-      return isWithinInterval(date, { start: dateRange.from, end: dateRange.to });
-    } catch {
-      return false;
-    }
-  });
 
   // Live mode simulation
   const tick = useCallback(() => {
@@ -176,12 +233,12 @@ export function DashboardPage() {
       <DateRangeSelector value={dateRange} onChange={setDateRange} />
 
       {/* KPI Cards */}
-      <KPICards summary={summary} />
+      <KPICards summary={summary} previousSummary={previousSummary} />
 
       {/* Row 2: Trend Chart + Anomaly Alerts */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         <div className="xl:col-span-2">
-          <TrendChart data={filteredTrend} />
+          <TrendChart data={summary.dailyTrend} />
         </div>
         <div className="xl:col-span-1">
           <AnomalyAlerts alerts={alerts} />

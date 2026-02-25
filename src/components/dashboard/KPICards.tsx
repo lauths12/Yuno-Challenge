@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils';
 
 interface KPICardsProps {
   summary: ReconciliationSummary;
+  previousSummary?: ReconciliationSummary | null;
 }
 
 interface KPICardData {
@@ -17,9 +18,40 @@ interface KPICardData {
   accent?: string;
 }
 
-export function KPICards({ summary }: KPICardsProps) {
-  const discrepancyPercent = summary.totalDiscrepancies / summary.totalTransactions;
+/**
+ * Compute the percentage change between a current and previous value.
+ * Returns 0 if there is no previous data to compare against.
+ */
+function computeTrendPercent(current: number, previous: number | undefined): number {
+  if (previous === undefined || previous === 0) return 0;
+  return ((current - previous) / Math.abs(previous)) * 100;
+}
+
+export function KPICards({ summary, previousSummary }: KPICardsProps) {
+  const discrepancyPercent = summary.totalTransactions > 0
+    ? summary.totalDiscrepancies / summary.totalTransactions
+    : 0;
   const isHighDiscrepancy = discrepancyPercent > 0.05;
+
+  const prev = previousSummary ?? undefined;
+
+  const txTrend = computeTrendPercent(
+    summary.totalTransactions,
+    prev?.totalTransactions
+  );
+  const discrepancyTrend = computeTrendPercent(
+    summary.totalDiscrepancies,
+    prev?.totalDiscrepancies
+  );
+  const discrepancyAmtTrend = computeTrendPercent(
+    summary.totalDiscrepancyAmount,
+    prev?.totalDiscrepancyAmount
+  );
+  const reconRateTrend = prev
+    ? (summary.reconciliationRate - prev.reconciliationRate) * 100
+    : 0;
+
+  const trendLabel = prev ? 'vs prev period' : 'no prior data';
 
   const cards: KPICardData[] = [
     {
@@ -28,7 +60,7 @@ export function KPICards({ summary }: KPICardsProps) {
       subValue: `${formatUSD(summary.totalSettledAmount)} settled`,
       icon: <Activity className="w-5 h-5 text-primary" />,
       iconBg: 'bg-primary/10',
-      trend: { value: 4.2, label: 'vs last period' },
+      trend: { value: parseFloat(txTrend.toFixed(1)), label: trendLabel },
     },
     {
       label: 'Discrepancies Found',
@@ -36,16 +68,16 @@ export function KPICards({ summary }: KPICardsProps) {
       subValue: `${formatPercent(discrepancyPercent)} of total`,
       icon: <AlertTriangle className="w-5 h-5 text-warning" />,
       iconBg: isHighDiscrepancy ? 'bg-danger/10' : 'bg-warning/10',
-      trend: { value: -2.1, label: 'vs last period' },
+      trend: { value: parseFloat(discrepancyTrend.toFixed(1)), label: trendLabel },
       accent: isHighDiscrepancy ? 'text-danger' : undefined,
     },
     {
       label: 'Total Discrepancy Amount',
       value: formatUSD(summary.totalDiscrepancyAmount),
-      subValue: `${formatPercent(summary.totalDiscrepancyAmount / summary.totalSettledAmount)} of settled`,
+      subValue: `${formatPercent(summary.totalSettledAmount > 0 ? summary.totalDiscrepancyAmount / summary.totalSettledAmount : 0)} of settled`,
       icon: <DollarSign className="w-5 h-5 text-danger" />,
       iconBg: 'bg-danger/10',
-      trend: { value: -8.3, label: 'vs last period' },
+      trend: { value: parseFloat(discrepancyAmtTrend.toFixed(1)), label: trendLabel },
       accent: 'text-danger',
     },
     {
@@ -54,7 +86,7 @@ export function KPICards({ summary }: KPICardsProps) {
       subValue: rateLabel(summary.reconciliationRate),
       icon: <CheckCircle className={cn('w-5 h-5', rateColor(summary.reconciliationRate))} />,
       iconBg: rateIconBg(summary.reconciliationRate),
-      trend: { value: 1.5, label: 'vs last period' },
+      trend: { value: parseFloat(reconRateTrend.toFixed(1)), label: trendLabel },
     },
   ];
 
