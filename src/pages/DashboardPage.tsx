@@ -1,6 +1,5 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { subDays, isWithinInterval, parseISO, format, differenceInDays } from 'date-fns';
-import type { ReconciliationSummary, DailyTrendPoint, DiscrepancyReason, Country } from '@/types';
+import { useState, useMemo } from 'react';
+import { subDays, isWithinInterval, parseISO, differenceInDays } from 'date-fns';
 import { useTransactions, useAnomalyAlerts } from '@/data/hooks';
 import { calculateReconciliationSummary } from '@/lib/reconciliation';
 import { exportSummaryToCSV } from '@/lib/export';
@@ -10,83 +9,13 @@ import { TrendChart } from '@/components/dashboard/TrendChart';
 import { CountryBreakdown } from '@/components/dashboard/CountryBreakdown';
 import { AnomalyAlerts } from '@/components/dashboard/AnomalyAlerts';
 import { DateRangeSelector } from '@/components/dashboard/DateRangeSelector';
-import { cn } from '@/lib/utils';
-import { Radio, Download, Loader2 } from 'lucide-react';
-
-// ============================================================
-// Live Mode Simulation Helpers
-// ============================================================
-
-function generateLiveTransaction(summary: ReconciliationSummary): ReconciliationSummary {
-  const isDiscrepancy = Math.random() < 0.035;
-  const amount = 800 + Math.random() * 4200;
-  const discrepancyAmount = isDiscrepancy ? 50 + Math.random() * 500 : 0;
-
-  const reasons = Object.keys(summary.discrepancyByReason) as DiscrepancyReason[];
-  const countries = Object.keys(summary.discrepancyByCountry) as Country[];
-  const randomReason = reasons[Math.floor(Math.random() * reasons.length)];
-  const randomCountry = countries[Math.floor(Math.random() * countries.length)];
-
-  const newByReason = { ...summary.discrepancyByReason };
-  const newByCountry = { ...summary.discrepancyByCountry };
-
-  if (isDiscrepancy) {
-    newByReason[randomReason] = Math.round((newByReason[randomReason] + discrepancyAmount) * 100) / 100;
-    newByCountry[randomCountry] = Math.round((newByCountry[randomCountry] + discrepancyAmount) * 100) / 100;
-  }
-
-  // Append or update today's data point in dailyTrend
-  const todayKey = format(new Date(), 'yyyy-MM-dd');
-  const updatedTrend = [...summary.dailyTrend];
-  const todayIndex = updatedTrend.findIndex((p) => p.date === todayKey);
-
-  const trendDelta: DailyTrendPoint = {
-    date: todayKey,
-    matchCount: isDiscrepancy ? 0 : 1,
-    discrepancyCount: isDiscrepancy ? 1 : 0,
-    discrepancyAmount: Math.round(discrepancyAmount * 100) / 100,
-    totalAmount: Math.round(amount * 100) / 100,
-  };
-
-  if (todayIndex >= 0) {
-    const existing = updatedTrend[todayIndex];
-    updatedTrend[todayIndex] = {
-      date: todayKey,
-      matchCount: existing.matchCount + trendDelta.matchCount,
-      discrepancyCount: existing.discrepancyCount + trendDelta.discrepancyCount,
-      discrepancyAmount: Math.round((existing.discrepancyAmount + trendDelta.discrepancyAmount) * 100) / 100,
-      totalAmount: Math.round((existing.totalAmount + trendDelta.totalAmount) * 100) / 100,
-    };
-  } else {
-    updatedTrend.push(trendDelta);
-  }
-
-  return {
-    ...summary,
-    totalTransactions: summary.totalTransactions + 1,
-    totalDiscrepancies: summary.totalDiscrepancies + (isDiscrepancy ? 1 : 0),
-    totalDiscrepancyAmount: Math.round((summary.totalDiscrepancyAmount + discrepancyAmount) * 100) / 100,
-    totalSettledAmount: Math.round((summary.totalSettledAmount + amount) * 100) / 100,
-    reconciliationRate:
-      (summary.totalTransactions - summary.totalDiscrepancies - (isDiscrepancy ? 1 : 0)) /
-      (summary.totalTransactions + 1),
-    discrepancyByReason: newByReason,
-    discrepancyByCountry: newByCountry,
-    dailyTrend: updatedTrend,
-  };
-}
-
-// ============================================================
-// Dashboard Page
-// ============================================================
+import { Download, Loader2 } from 'lucide-react';
 
 export function DashboardPage() {
   const [dateRange, setDateRange] = useState<{ from: Date; to: Date }>({
     from: subDays(new Date(), 60),
     to: new Date(),
   });
-  const [liveMode, setLiveMode] = useState(false);
-
   // Use real generated data
   const { transactions, isLoading } = useTransactions();
 
@@ -108,7 +37,7 @@ export function DashboardPage() {
   );
 
   // Compute summary from date-filtered transactions
-  const baseSummary = useMemo(
+  const summary = useMemo(
     () => calculateReconciliationSummary(dateFilteredTransactions),
     [dateFilteredTransactions]
   );
@@ -131,39 +60,6 @@ export function DashboardPage() {
     if (prevTransactions.length === 0) return null;
     return calculateReconciliationSummary(prevTransactions);
   }, [transactions, dateRange]);
-
-  const [liveSummary, setLiveSummary] = useState<ReconciliationSummary | null>(null);
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  // The displayed summary: either live (if live mode on) or date-filtered computed
-  const summary = liveSummary ?? baseSummary;
-
-  // Live mode simulation
-  const tick = useCallback(() => {
-    setLiveSummary((prev) => generateLiveTransaction(prev ?? baseSummary));
-  }, [baseSummary]);
-
-  useEffect(() => {
-    if (liveMode) {
-      setLiveSummary(baseSummary);
-      intervalRef.current = setInterval(tick, 2000 + Math.random() * 1000);
-    } else {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
-      setLiveSummary(null);
-    }
-    return () => {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-      }
-    };
-  }, [liveMode, tick, baseSummary]);
-
-  const handleToggleLive = () => {
-    setLiveMode((prev) => !prev);
-  };
 
   const handleExportSummary = () => {
     exportSummaryToCSV(summary);
@@ -200,31 +96,6 @@ export function DashboardPage() {
           >
             <Download className="w-4 h-4" />
             Export Report
-          </button>
-
-          {/* Live Mode Toggle */}
-          <button
-            onClick={handleToggleLive}
-            className={cn(
-              'inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg transition-all',
-              liveMode
-                ? 'bg-success text-white shadow-md shadow-success/25'
-                : 'bg-muted text-muted-foreground hover:bg-secondary hover:text-secondary-foreground'
-            )}
-          >
-            <span className="relative flex h-2.5 w-2.5">
-              {liveMode && (
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-75" />
-              )}
-              <span
-                className={cn(
-                  'relative inline-flex rounded-full h-2.5 w-2.5',
-                  liveMode ? 'bg-white' : 'bg-muted-foreground/50'
-                )}
-              />
-            </span>
-            <Radio className="w-3.5 h-3.5" />
-            Live Mode
           </button>
         </div>
       </div>
