@@ -90,6 +90,31 @@ function AmountFlowSection({ tx }: { tx: Transaction }) {
     },
   ];
 
+  // Refund deductions (processed refunds)
+  const processedRefunds = tx.refunds.filter((r) => r.status === 'processed');
+  if (processedRefunds.length > 0) {
+    const totalRefunded = processedRefunds.reduce((sum, r) => sum + r.amount, 0);
+    const refundCurrency = processedRefunds[0].currency;
+    steps.push({
+      label: 'Refund Deducted',
+      amount: `-${formatCurrency(totalRefunded, refundCurrency)}`,
+      sublabel: `${processedRefunds.length} refund${processedRefunds.length > 1 ? 's' : ''} processed`,
+      highlight: false,
+    });
+  }
+
+  // Chargeback deductions
+  if (tx.chargebacks.length > 0) {
+    const totalChargeback = tx.chargebacks.reduce((sum, cb) => sum + cb.amount, 0);
+    const cbCurrency = tx.chargebacks[0].currency;
+    steps.push({
+      label: 'Chargeback',
+      amount: `-${formatCurrency(totalChargeback, cbCurrency)}`,
+      sublabel: `${tx.chargebacks.length} chargeback${tx.chargebacks.length > 1 ? 's' : ''} filed`,
+      highlight: true,
+    });
+  }
+
   if (tx.actualSettledAmount !== null) {
     steps.push({
       label: 'Actual Settled',
@@ -279,18 +304,52 @@ function DiscrepancyExplanation({ tx }: { tx: Transaction }) {
               case 'processing_fees':
                 explanation = `Processing fee of ${formatPercent(tx.processingFeeRate)} + ${formatCurrency(tx.processingFeeFixed, tx.currency)} fixed`;
                 break;
-              case 'unprocessed_refund':
-                explanation = 'Refund has not yet been fully processed';
+              case 'unprocessed_refund': {
+                const pendingRefunds = tx.refunds.filter((r) => r.status === 'pending');
+                if (pendingRefunds.length > 0) {
+                  explanation = pendingRefunds
+                    .map(
+                      (r) =>
+                        `${r.type === 'partial' ? 'Partial refund' : 'Refund'} of ${formatCurrency(r.amount, r.currency)} not yet processed (requested ${format(parseISO(r.requestedAt), 'MMM dd, yyyy')})`
+                    )
+                    .join('; ');
+                } else {
+                  explanation = 'Refund has not yet been fully processed';
+                }
                 break;
-              case 'chargeback':
-                explanation = 'A chargeback was filed against this transaction';
+              }
+              case 'chargeback': {
+                if (tx.chargebacks.length > 0) {
+                  explanation = tx.chargebacks
+                    .map(
+                      (cb) =>
+                        `A chargeback of ${formatCurrency(cb.amount, cb.currency)} was filed for '${cb.reason}'`
+                    )
+                    .join('; ');
+                } else {
+                  explanation = 'A chargeback was filed against this transaction';
+                }
                 break;
+              }
               case 'settlement_delay':
                 explanation = 'Settlement is delayed beyond the expected timeframe';
                 break;
-              case 'partial_refund_pending':
-                explanation = 'A partial refund is still pending processing';
+              case 'partial_refund_pending': {
+                const partialPending = tx.refunds.filter(
+                  (r) => r.type === 'partial' && r.status === 'pending'
+                );
+                if (partialPending.length > 0) {
+                  explanation = partialPending
+                    .map(
+                      (r) =>
+                        `Partial refund of ${formatCurrency(r.amount, r.currency)} is still pending processing (requested ${format(parseISO(r.requestedAt), 'MMM dd, yyyy')})`
+                    )
+                    .join('; ');
+                } else {
+                  explanation = 'A partial refund is still pending processing';
+                }
                 break;
+              }
             }
 
             return (

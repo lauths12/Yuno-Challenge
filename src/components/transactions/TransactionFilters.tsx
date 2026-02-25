@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { Search, X, ChevronDown, Filter } from 'lucide-react';
+import { subDays, startOfDay, endOfDay, differenceInDays } from 'date-fns';
 import { cn } from '@/lib/utils';
 import type {
   TransactionFilters as TFilters,
@@ -184,8 +185,36 @@ export function TransactionFilters({ filters, onFiltersChange, transactionCount 
           )}
         </div>
 
-        {/* Date range */}
+        {/* Date range presets + inputs */}
         <div className="flex items-center gap-1.5">
+          {([7, 30, 60] as const).map((days) => {
+            const isActive =
+              filters.dateRange !== null &&
+              Math.abs(differenceInDays(filters.dateRange.from, startOfDay(subDays(new Date(), days)))) <= 1 &&
+              Math.abs(differenceInDays(filters.dateRange.to, endOfDay(new Date()))) <= 1;
+            return (
+              <button
+                key={days}
+                type="button"
+                onClick={() =>
+                  update({
+                    dateRange: {
+                      from: startOfDay(subDays(new Date(), days)),
+                      to: endOfDay(new Date()),
+                    },
+                  })
+                }
+                className={cn(
+                  'px-2 py-1 rounded-full text-xs font-medium transition-colors border',
+                  isActive
+                    ? 'bg-primary text-primary-foreground border-primary'
+                    : 'border-border text-muted-foreground hover:bg-secondary'
+                )}
+              >
+                {days}d
+              </button>
+            );
+          })}
           <input
             type="date"
             value={filters.dateRange?.from ? filters.dateRange.from.toISOString().split('T')[0] : ''}
